@@ -28,10 +28,13 @@ if (!APP || !PORT) {
   process.exit(1);
 }
 
-// Raíz del kit = carpeta padre de core/
-const KIT_ROOT = path.join(__dirname, '..');
-const PUBLIC_DIR = path.join(KIT_ROOT, 'apps', APP, 'public');
-const STORE_DIR  = path.join(KIT_ROOT, 'apps', APP, 'store');
+// Base de la app resuelta desde el WORKSPACE del usuario (WASAM_HOME), no desde el
+// dir del paquete. Fallback a process.cwd() si WASAM_HOME no está. Así el server
+// lee/escribe los datos de la app en la carpeta de trabajo del usuario, mientras
+// el código del paquete vive read-only en el dir de instalación.
+const APP_BASE   = path.join(process.env.WASAM_HOME || process.cwd(), 'apps', APP);
+const PUBLIC_DIR = path.join(APP_BASE, 'public');
+const STORE_DIR  = path.join(APP_BASE, 'store');
 const DB_HOST    = path.join(STORE_DIR, 'app.sqlite');
 const DOC_ROOT    = '/var/www';
 const DB_VFS      = '/app/app.sqlite';

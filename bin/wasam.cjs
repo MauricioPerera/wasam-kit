@@ -1,6 +1,13 @@
 #!/usr/bin/env node
 /**
  * wasam — CLI del kit. Gestiona apps PHP-WASM locales.
+ *
+ * Separación paquete vs workspace:
+ *   PKG_ROOT  (read-only, dir de instalación)  -> CORE_SERVER + templates/ (código).
+ *   WORKSPACE (dir de trabajo del usuario)       -> registry.json + apps/  (datos).
+ *   WORKSPACE = process.env.WASAM_HOME || process.cwd()
+ *
+ *   init [dir]                          inicializa un workspace (registry.json {apps:{}} + apps/)
  *   new <app>                          crea apps/<app>/public desde templates/, asigna puerto libre, registra
  *   start <app>                         lanza el server (detached), guarda PID, espera respuesta
  *   stop <app>                          mata el PID guardado, borra .pid
@@ -14,15 +21,27 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 
-const KIT_ROOT = path.join(__dirname, '..');
-const REGISTRY = path.join(KIT_ROOT, 'registry.json');
-const TEMPLATES = path.join(KIT_ROOT, 'templates');
-const CORE_SERVER = path.join(KIT_ROOT, 'core', 'server.cjs');
+const PKG_ROOT = path.join(__dirname, '..');        // código del paquete (read-only en instalación)
+const TEMPLATES = path.join(PKG_ROOT, 'templates');
+const CORE_SERVER = path.join(PKG_ROOT, 'core', 'server.cjs');
 const BASE_PORT = 3001;
+
+// Workspace del usuario: aquí viven registry.json + apps/. Default = cwd; WASAM_HOME override.
+const WORKSPACE = process.env.WASAM_HOME || process.cwd();
+const REGISTRY = path.join(WORKSPACE, 'registry.json');
+const APPS = path.join(WORKSPACE, 'apps');
 
 function die(msg, code = 1) {
   console.error('wasam: ' + msg);
   process.exit(code);
+}
+
+// Comprueba que existe registry.json en WORKSPACE; si no, muere con pista.
+// Aplica a todo comando que opera sobre el workspace (new/start/stop/list/call).
+function requireWorkspace() {
+  if (!fs.existsSync(REGISTRY)) {
+    die(`no hay workspace aquí (${WORKSPACE}); ejecuta: wasam init`);
+  }
 }
 
 function loadRegistry() {
@@ -32,7 +51,7 @@ function saveRegistry(reg) {
   fs.writeFileSync(REGISTRY, JSON.stringify(reg, null, 2) + '\n');
 }
 
-function appDir(app) { return path.join(KIT_ROOT, 'apps', app); }
+function appDir(app) { return path.join(APPS, app); }
 function pidFile(app) { return path.join(appDir(app), 'store', '.pid'); }
 function isRunning(app) {
   const pf = pidFile(app);
@@ -53,8 +72,25 @@ function freePort(reg) {
   return p;
 }
 
+function cmdInit(dir) {
+  const ws = dir ? path.resolve(dir) : WORKSPACE;
+  const regPath = path.join(ws, 'registry.json');
+  const appsPath = path.join(ws, 'apps');
+  if (fs.existsSync(regPath)) {
+    console.log(`wasam: ya inicializado (${regPath})`);
+    return;
+  }
+  fs.mkdirSync(ws, { recursive: true });
+  fs.mkdirSync(appsPath, { recursive: true });
+  fs.writeFileSync(regPath, JSON.stringify({ apps: {} }, null, 2) + '\n');
+  console.log(`wasam: workspace inicializado en ${ws}`);
+  console.log(`wasam: creado ${regPath}`);
+  console.log(`wasam: creado ${appsPath}`);
+}
+
 function cmdNew(app) {
   if (!app) die('uso: wasam new <app>');
+  requireWorkspace();
   const reg = loadRegistry();
   if (reg.apps[app]) die(`la app '${app}' ya existe`);
   const dir = appDir(app);
@@ -86,7 +122,7 @@ function ensureRunning(app) {
   const child = spawn(process.execPath, [CORE_SERVER], {
     detached: true,
     stdio: ['ignore', out, out],
-    env: { ...process.env, WASAM_APP: app, PORT: String(port) },
+    env: { ...process.env, WASAM_APP: app, PORT: String(port), WASAM_HOME: WORKSPACE },
   });
   child.unref();
   fs.writeFileSync(pidFile(app), String(child.pid));
@@ -115,6 +151,7 @@ function ensureRunning(app) {
 
 function cmdStart(app) {
   if (!app) die('uso: wasam start <app>');
+  requireWorkspace();
   const reg = loadRegistry();
   if (!reg.apps[app]) die(`la app '${app}' no está registrada (ejecuta: wasam new ${app})`);
   if (isRunning(app)) die(`la app '${app}' ya está corriendo`);
@@ -126,6 +163,7 @@ function cmdStart(app) {
 
 function cmdStop(app) {
   if (!app) die('uso: wasam stop <app>');
+  requireWorkspace();
   const pf = pidFile(app);
   if (!fs.existsSync(pf)) { console.log(`wasam: la app '${app}' no estaba corriendo`); return; }
   const pid = parseInt(fs.readFileSync(pf, 'utf8').trim(), 10);
@@ -139,6 +177,7 @@ function cmdStop(app) {
 }
 
 function cmdList() {
+  requireWorkspace();
   const reg = loadRegistry();
   const apps = Object.keys(reg.apps).sort();
   if (!apps.length) { console.log('wasam: sin apps registradas'); return; }
@@ -160,7 +199,7 @@ function cmdList() {
 //   - Si no contiene ':' ni '\' y no empieza con '/' -> prepend '/' (el usuario
 //     pasó 'api/notes', que MSYS NO convierte al no empezar con '/').
 //   - Si contiene ':' o '\' (mangled Windows): se normalizan barras invertidas y
-//     se recorta el prefijo igual a algún ancla conocida: cwd, KIT_ROOT, o el
+//     se recorta el prefijo igual a algún ancla conocida: cwd, PKG_ROOT, o el
 //     root de git-bash derivado de EXEPATH (dirname y dirname^2, para cubrir
 //     'C:\Program Files\Git\bin' y 'C:\Program Files\Git'). Si algún ancla coincide,
 //     nos quedamos con el sufijo.
@@ -174,7 +213,7 @@ function normalizeCallPath(p) {
   if (/[:\\]/.test(raw)) {
     const fwd = raw.replace(/\\/g, '/');
     const anchors = [];
-    for (const a of [process.cwd(), KIT_ROOT, process.env.EXEPATH]) {
+    for (const a of [process.cwd(), PKG_ROOT, process.env.EXEPATH]) {
       if (!a) continue;
       const f = a.replace(/\\/g, '/');
       anchors.push(f);
@@ -205,6 +244,7 @@ function normalizeCallPath(p) {
 
 function cmdCall(app, method, p, jsonBody) {
   if (!app || !method || !p) die('uso: wasam call <app> <METHOD> <path> [jsonBody]');
+  requireWorkspace();
   const reg = loadRegistry();
   if (!reg.apps[app]) die(`la app '${app}' no está registrada`);
   // Auto-start: si la app NO está corriendo, la arranca (misma lógica que `start`)
@@ -235,15 +275,22 @@ function cmdCall(app, method, p, jsonBody) {
 
 const HELP = `wasam — kit de apps locales PHP-WASM + SQLite
 
+Opera sobre el directorio actual (workspace del usuario): registry.json + apps/.
+Usa WASAM_HOME para apuntar a otro workspace. El código del paquete (server + starter)
+es read-only y vive en el dir de instalación.
+
 Uso:
-  wasam new <app>                         crea la app y la registra (asigna puerto libre)
-  wasam start <app>                       lanza el server detached y guarda el PID
-  wasam stop <app>                        detiene el server
-  wasam list                              lista apps: app | puerto | estado
+  wasam init [dir]                       inicializa el workspace: registry.json {apps:{}} + apps/
+                                         (idempotente; si registry.json ya existe, no lo sobrescribe)
+  wasam new <app>                        crea la app y la registra (asigna puerto libre)
+  wasam start <app>                      lanza el server detached y guarda el PID
+  wasam stop <app>                       detiene el server
+  wasam list                             lista apps: app | puerto | estado
   wasam call <app> <METHOD> <path> [json] hace una request HTTP a la app
-  wasam help                              muestra esta ayuda
+  wasam help                             muestra esta ayuda
 
 Ejemplos:
+  wasam init
   wasam new notes
   wasam start notes
   wasam call notes GET /info
@@ -255,6 +302,7 @@ const [, , cmd, ...rest] = process.argv;
 switch (cmd) {
   case undefined: case '-h': case '--help': case 'help':
     console.log(HELP); break;
+  case 'init':   cmdInit(rest[0]); break;
   case 'new':    cmdNew(rest[0]); break;
   case 'start': cmdStart(rest[0]); break;
   case 'stop':   cmdStop(rest[0]); break;
