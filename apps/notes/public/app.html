@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notas · PHP-WASM + SQLite</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; max-width: 560px; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; margin-bottom: .25rem; }
+  .meta { color: #888; font-size: .85rem; margin-bottom: 1.5rem; }
+  form { display: flex; gap: .5rem; margin-bottom: 1.5rem; }
+  input[type=text] { flex: 1; padding: .6rem .8rem; border: 1px solid #8884; border-radius: 8px; font-size: 1rem; background: transparent; color: inherit; }
+  button { padding: .6rem .9rem; border: 0; border-radius: 8px; background: #4f46e5; color: #fff; font-size: 1rem; cursor: pointer; }
+  button.ghost { background: transparent; color: #888; padding: .3rem .5rem; font-size: .9rem; }
+  ul { list-style: none; padding: 0; margin: 0; }
+  li { display: flex; align-items: center; gap: .6rem; padding: .6rem 0; border-bottom: 1px solid #8882; }
+  li .txt { flex: 1; cursor: pointer; }
+  li.done .txt { text-decoration: line-through; color: #888; }
+  .empty { color: #888; font-style: italic; }
+</style>
+</head>
+<body>
+  <h1>Notas</h1>
+  <div class="meta" id="meta">cargando…</div>
+
+  <form id="form">
+    <input type="text" id="text" placeholder="Nueva nota…" autocomplete="off" required>
+    <button type="submit">Añadir</button>
+  </form>
+
+  <ul id="list"></ul>
+
+<script>
+const api = (p, opts) => fetch('/api' + p, opts).then(r => r.json());
+
+async function load() {
+  const [info, data] = await Promise.all([
+    fetch('/info').then(r => r.json()),
+    api('/notes')
+  ]);
+  document.getElementById('meta').textContent =
+    `PHP ${info.php} (WebAssembly) · SQLite · ${data.notes.length} nota(s)`;
+  render(data.notes);
+}
+
+function render(notes) {
+  const ul = document.getElementById('list');
+  ul.innerHTML = '';
+  if (!notes.length) {
+    ul.innerHTML = '<li class="empty">Sin notas todavía.</li>';
+    return;
+  }
+  for (const n of notes) {
+    const li = document.createElement('li');
+    if (n.done == 1) li.className = 'done';
+    const txt = document.createElement('span');
+    txt.className = 'txt';
+    txt.textContent = n.text;
+    txt.onclick = () => toggle(n.id);
+    const del = document.createElement('button');
+    del.className = 'ghost';
+    del.textContent = '✕';
+    del.onclick = () => remove(n.id);
+    li.append(txt, del);
+    ul.append(li);
+  }
+}
+
+document.getElementById('form').onsubmit = async (e) => {
+  e.preventDefault();
+  const input = document.getElementById('text');
+  const text = input.value.trim();
+  if (!text) return;
+  await api('/notes', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text })
+  });
+  input.value = '';
+  load();
+};
+
+const toggle = (id) => api('/notes/' + id + '/toggle', { method: 'POST' }).then(load);
+const remove = (id) => api('/notes/' + id, { method: 'DELETE' }).then(load);
+
+load();
+</script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "name": "wasam-kit",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Kit replicable de web apps locales sobre PHP-WASM + SQLite con interop HTTP/CLI",
+  "bin": { "wasam": "bin/wasam.cjs" },
+  "scripts": { "wasam": "node bin/wasam.cjs" },
+  "dependencies": {
+    "@php-wasm/node": "^3.1.43",
+    "@php-wasm/universal": "^3.1.43"
+  }
+}
