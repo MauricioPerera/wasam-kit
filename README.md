@@ -33,14 +33,37 @@ El server genérico `core/server.cjs` lee:
 
 ## Instalación
 
+Desde npm (recomendado), instala el CLI global:
+
 ```bash
-cd wasam-kit
-npm install
+npm i -g wasam-kit
+```
+
+O como dependencia de un proyecto:
+
+```bash
+npm i wasam-kit
+```
+
+> Paquete en npm: <https://www.npmjs.com/package/wasam-kit>
+
+Luego prepara un **workspace** (carpeta de trabajo donde viven tus apps) en el directorio actual:
+
+```bash
+wasam init          # crea registry.json + apps/ aquí
+```
+
+### Desde el repositorio (desarrollo)
+
+```bash
+git clone https://github.com/MauricioPerera/wasam-kit
+cd wasam-kit && npm install && npm link   # `wasam` global enlazado al repo
 ```
 
 ## Comandos del CLI
 
 ```bash
+wasam init [dir]                        # inicializa el workspace (registry.json + apps/) en el dir actual o <dir>
 wasam new <app>                         # crea la app desde templates/ y la registra (asigna puerto libre desde 3001)
 wasam start <app>                       # lanza el server detached, guarda PID, espera respuesta de /info
 wasam stop <app>                        # detiene el server (mata el PID guardado)
@@ -79,6 +102,7 @@ curl -s localhost:3001/info
 Un agente u otra app puede orquestar apps sin saber de PHP-WASM, solo con el CLI y HTTP:
 
 ```bash
+wasam init                              # una vez por carpeta de trabajo
 wasam new notes
 wasam start notes
 wasam call notes POST api/notes '{"text":"recordar desplegar"}'   # sin leading slash: robusto en bash
