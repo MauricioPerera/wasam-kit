@@ -13,6 +13,9 @@ header('Access-Control-Allow-Origin: *');
 $dbPath = $_SERVER['DB_PATH'] ?? '/app/app.sqlite';
 $db = new PDO('sqlite:' . $dbPath);
 $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+// WAL: escritura más segura y mejor concurrencia de lectura.
+$db->exec('PRAGMA journal_mode=WAL');
+$db->exec('PRAGMA busy_timeout=5000');
 $db->exec('CREATE TABLE IF NOT EXISTS notes (
     id    INTEGER PRIMARY KEY AUTOINCREMENT,
     text  TEXT NOT NULL,

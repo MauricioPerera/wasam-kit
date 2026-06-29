@@ -69,12 +69,17 @@ function cmdNew(app) {
   console.log(`wasam: creada app '${app}' en apps/${app}/public (puerto ${port})`);
 }
 
-function cmdStart(app) {
-  if (!app) die('uso: wasam start <app>');
+// Arranca la app si NO está corriendo y espera a que /info responda (~10s).
+// Reutilizado por `start` y `call` (no duplica la lógica de spawn/poll).
+// Resuelve { started, port, confirmed }:
+//   started   = true si la auto-arrancó (no estaba corriendo); false si ya corría.
+//   confirmed = true si /info respondió 200 antes del deadline.
+// No la para tras arrancar: queda corriendo para calls sucesivas.
+function ensureRunning(app) {
   const reg = loadRegistry();
   if (!reg.apps[app]) die(`la app '${app}' no está registrada (ejecuta: wasam new ${app})`);
-  if (isRunning(app)) die(`la app '${app}' ya está corriendo`);
   const port = reg.apps[app].port;
+  if (isRunning(app)) return Promise.resolve({ started: false, port, confirmed: true });
   fs.mkdirSync(path.join(appDir(app), 'store'), { recursive: true });
 
   const out = fs.openSync(path.join(appDir(app), 'store', 'server.log'), 'w');
@@ -86,30 +91,37 @@ function cmdStart(app) {
   child.unref();
   fs.writeFileSync(pidFile(app), String(child.pid));
 
-  // esperar a que responda /info hasta ~10s
-  const deadline = Date.now() + 10000;
-  (function poll() {
-    const req = http.get({ host: '127.0.0.1', port, path: '/info', timeout: 1500 }, (r) => {
-      let data = '';
-      r.on('data', (c) => data += c);
-      r.on('end', () => {
-        if (r.statusCode === 200) {
-          console.log(`wasam: app '${app}' corriendo -> http://localhost:${port} (/info OK)`);
-          return;
-        }
-        retry();
+  return new Promise((resolve) => {
+    // esperar a que responda /info hasta ~10s
+    const deadline = Date.now() + 10000;
+    (function poll() {
+      const req = http.get({ host: '127.0.0.1', port, path: '/info', timeout: 1500 }, (r) => {
+        let data = '';
+        r.on('data', (c) => data += c);
+        r.on('end', () => {
+          if (r.statusCode === 200) { resolve({ started: true, port, confirmed: true }); return; }
+          retry();
+        });
       });
-    });
-    req.on('error', retry);
-    req.on('timeout', () => { req.destroy(); retry(); });
-    function retry() {
-      if (Date.now() > deadline) {
-        console.log(`wasam: app '${app}' lanzada -> http://localhost:${port} (sin confirmar /info en 10s)`);
-        return;
+      req.on('error', retry);
+      req.on('timeout', () => { req.destroy(); retry(); });
+      function retry() {
+        if (Date.now() > deadline) { resolve({ started: true, port, confirmed: false }); return; }
+        setTimeout(poll, 400);
       }
-      setTimeout(poll, 400);
-    }
-  })();
+    })();
+  });
+}
+
+function cmdStart(app) {
+  if (!app) die('uso: wasam start <app>');
+  const reg = loadRegistry();
+  if (!reg.apps[app]) die(`la app '${app}' no está registrada (ejecuta: wasam new ${app})`);
+  if (isRunning(app)) die(`la app '${app}' ya está corriendo`);
+  ensureRunning(app).then(({ port, confirmed }) => {
+    if (confirmed) console.log(`wasam: app '${app}' corriendo -> http://localhost:${port} (/info OK)`);
+    else console.log(`wasam: app '${app}' lanzada -> http://localhost:${port} (sin confirmar /info en 10s)`);
+  });
 }
 
 function cmdStop(app) {
@@ -195,25 +207,30 @@ function cmdCall(app, method, p, jsonBody) {
   if (!app || !method || !p) die('uso: wasam call <app> <METHOD> <path> [jsonBody]');
   const reg = loadRegistry();
   if (!reg.apps[app]) die(`la app '${app}' no está registrada`);
-  if (!isRunning(app)) die(`la app '${app}' no está corriendo (ejecuta: wasam start ${app})`);
-  const port = reg.apps[app].port;
-  method = method.toUpperCase();
-  const pathNorm = normalizeCallPath(p);
-  const body = jsonBody != null ? Buffer.from(jsonBody, 'utf8') : undefined;
-  const opts = { host: '127.0.0.1', port, path: pathNorm, method, timeout: 15000 };
-  if (body) { opts.headers = { 'Content-Type': 'application/json', 'Content-Length': body.length }; }
-  const req = http.request(opts, (r) => {
-    let data = '';
-    r.on('data', (c) => data += c);
-    r.on('end', () => {
-      console.log(`${r.statusCode}`);
-      console.log(data);
+  // Auto-start: si la app NO está corriendo, la arranca (misma lógica que `start`)
+  // y luego hace la request. La deja corriendo para calls sucesivas.
+  // La nota de auto-start va a stderr para no contaminar el stdout (status + body)
+  // que el agente parsea.
+  ensureRunning(app).then(({ port, started }) => {
+    if (started) console.error(`wasam: auto-start de '${app}'...`);
+    method = method.toUpperCase();
+    const pathNorm = normalizeCallPath(p);
+    const body = jsonBody != null ? Buffer.from(jsonBody, 'utf8') : undefined;
+    const opts = { host: '127.0.0.1', port, path: pathNorm, method, timeout: 15000 };
+    if (body) { opts.headers = { 'Content-Type': 'application/json', 'Content-Length': body.length }; }
+    const req = http.request(opts, (r) => {
+      let data = '';
+      r.on('data', (c) => data += c);
+      r.on('end', () => {
+        console.log(`${r.statusCode}`);
+        console.log(data);
+      });
     });
+    req.on('error', (e) => die(`call falló: ${e.message}`));
+    req.on('timeout', () => { req.destroy(); die('call: timeout'); });
+    if (body) req.write(body);
+    req.end();
   });
-  req.on('error', (e) => die(`call falló: ${e.message}`));
-  req.on('timeout', () => { req.destroy(); die('call: timeout'); });
-  if (body) req.write(body);
-  req.end();
 }
 
 const HELP = `wasam — kit de apps locales PHP-WASM + SQLite
