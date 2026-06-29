@@ -1,18 +1,42 @@
 {
   "name": "wasam-kit",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Kit replicable de web apps locales sobre PHP-WASM + SQLite con interop HTTP/CLI",
   "author": "rckflr",
   "license": "MIT",
-  "keywords": ["php", "php-wasm", "sqlite", "webassembly", "local", "cli", "rest-api"],
-  "repository": { "type": "git", "url": "git+https://github.com/MauricioPerera/wasam-kit.git" },
+  "keywords": [
+    "php",
+    "php-wasm",
+    "sqlite",
+    "webassembly",
+    "local",
+    "cli",
+    "rest-api"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MauricioPerera/wasam-kit.git"
+  },
   "homepage": "https://github.com/MauricioPerera/wasam-kit#readme",
-  "bugs": { "url": "https://github.com/MauricioPerera/wasam-kit/issues" },
-  "bin": { "wasam": "bin/wasam.cjs" },
-  "files": ["bin", "core", "templates", "skills"],
-  "engines": { "node": ">=18" },
+  "bugs": {
+    "url": "https://github.com/MauricioPerera/wasam-kit/issues"
+  },
+  "bin": {
+    "wasam": "bin/wasam.cjs"
+  },
+  "files": [
+    "bin",
+    "core",
+    "templates",
+    "skills"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
   "preferGlobal": true,
-  "scripts": { "wasam": "node bin/wasam.cjs" },
+  "scripts": {
+    "wasam": "node bin/wasam.cjs"
+  },
   "dependencies": {
     "@php-wasm/node": "^3.1.43",
     "@php-wasm/universal": "^3.1.43"
